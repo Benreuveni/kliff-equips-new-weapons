@@ -1,0 +1,43 @@
+{
+  "modinfo": {
+    "title": "Kliff Equips Damiane Weapons",
+    "version": "2.0",
+    "author": "Benreuveni",
+    "description": "Adds OneHandRapier, OneHandMusket, OneHandPistol, OneHandShotgun, and OneHandShieldRight to Kliff's equip slot config."
+  },
+  "format": 2,
+  "patches": [
+    {
+      "game_file": "gamedata/binary__/client/bin/equipslotinfo.pabgb",
+      "source_group": "GameData0008",
+      "changes": [
+        {
+          "type": "replace",
+          "offset": "F",
+          "original": "03000000",
+          "patched": "08000000",
+          "label": "[EQUIP] Array#0 count 3 -> 8"
+        },
+        {
+          "type": "insert",
+          "offset": "1F",
+          "bytes": "debbc146225aa98797f3e20113e8d7ebdbd8da1e",
+          "label": "[EQUIP] Array#0 insert Rapier + Musket + Pistol + Shotgun + ShieldRight"
+        },
+        {
+          "type": "replace",
+          "offset": "3FD",
+          "original": "14000000",
+          "patched": "19000000",
+          "label": "[EQUIP] Array#13 count 20 -> 25"
+        },
+        {
+          "type": "insert",
+          "offset": "451",
+          "bytes": "debbc146225aa98797f3e20113e8d7ebdbd8da1e",
+          "label": "[EQUIP] Array#13 insert Rapier + Musket + Pistol + Shotgun + ShieldRight"
+        }
+      ]
+    }
+  ]
+}

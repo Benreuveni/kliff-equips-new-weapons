@@ -1,0 +1,43 @@
+{
+  "modinfo": {
+    "title": "Kliff Equips Oongka Weapons",
+    "version": "1.0",
+    "author": "Balerathon",
+    "description": "Adds TwoHandAxe, TwoHandGiantAxe, TwoHandWarHammer, TwoHandHammer, and TwoHandGiantHammer to Kliff's equip slot config."
+  },
+  "format": 2,
+  "patches": [
+    {
+      "game_file": "gamedata/binary__/client/bin/equipslotinfo.pabgb",
+      "source_group": "GameData0008",
+      "changes": [
+        {
+          "type": "replace",
+          "offset": "F",
+          "original": "03000000",
+          "patched": "05000000",
+          "label": "[EQUIP] Array#0 count 3 -> 5"
+        },
+        {
+          "type": "insert",
+          "offset": "1F",
+          "bytes": "dd7de42269825114",
+          "label": "[EQUIP] Array#0 insert TwoHandAxe + TwoHandGiantAxe"
+        },
+        {
+          "type": "replace",
+          "offset": "3FD",
+          "original": "14000000",
+          "patched": "17000000",
+          "label": "[EQUIP] Array#13 count 20 -> 23"
+        },
+        {
+          "type": "insert",
+          "offset": "451",
+          "bytes": "f501c2bb570406240b835139",
+          "label": "[EQUIP] Array#13 insert TwoHandWarHammer + TwoHandHammer + TwoHandGiantHammer"
+        }
+      ]
+    }
+  ]
+}

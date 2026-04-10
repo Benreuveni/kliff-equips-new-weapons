@@ -1,0 +1,43 @@
+{
+  "modinfo": {
+    "title": "Kliff Equips 2H Hammers, Axes & Damiane Weapons",
+    "version": "1.4",
+    "author": "Benreuveni",
+    "description": "Combined: adds 2H hammers/axes and Damiane weapon types to Kliff's equip slots."
+  },
+  "format": 2,
+  "patches": [
+    {
+      "game_file": "gamedata/binary__/client/bin/equipslotinfo.pabgb",
+      "source_group": "GameData0008",
+      "changes": [
+        {
+          "type": "replace",
+          "offset": "F",
+          "original": "03000000",
+          "patched": "0a000000",
+          "label": "[EQUIP] Array#0 count 3 -> 10"
+        },
+        {
+          "type": "insert",
+          "offset": "1F",
+          "bytes": "debbc146225aa98797f3e20113e8d7ebdbd8da1edd7de42269825114",
+          "label": "[EQUIP] Array#0 insert Rapier + Musket + Pistol + Shotgun + ShieldRight + TwoHandAxe + TwoHandGiantAxe"
+        },
+        {
+          "type": "replace",
+          "offset": "3FD",
+          "original": "14000000",
+          "patched": "1c000000",
+          "label": "[EQUIP] Array#13 count 20 -> 28"
+        },
+        {
+          "type": "insert",
+          "offset": "451",
+          "bytes": "debbc146225aa98797f3e20113e8d7ebdbd8da1ef501c2bb570406240b835139",
+          "label": "[EQUIP] Array#13 insert Rapier + Musket + Pistol + Shotgun + ShieldRight + TwoHandWarHammer + TwoHandHammer + TwoHandGiantHammer"
+        }
+      ]
+    }
+  ]
+}
