@@ -1,19 +1,24 @@
 """Build a JSON patch mod that allows Kliff to equip Damiane weapons.
 
-Same approach as build_armor_mod.py: scans iteminfo.pabgb for weapon items
-whose tribe_gender_list contains only Damiane-exclusive hashes, generates a
-mod-manager-compatible JSON file that replaces those hashes with Kliff's
-equivalents.
+Scans iteminfo.pabgb for weapon items whose tribe_gender_list contains only
+Damiane-exclusive hashes. Supports two output modes:
+  - Replace: swaps Damiane hashes with Kliff's (only Kliff can equip)
+  - Additive (--additive): inserts Kliff hashes alongside Damiane's (both can equip)
+
+Includes a raw byte scan (--raw-scan) to recover weapon items lost to parse
+errors (e.g. the TwoHandGiantBastard entries near end of file).
 
 This works alongside the equipslotinfo patch (patch_damiane_weapons.py) which
 adds Damiane's weapon TYPES to Kliff's allowed equip slots. Both patches are
 needed: equipslotinfo allows the type, iteminfo allows the specific items.
 
 Usage:
-    python build_weapon_mod.py <game_dir> --list          # List all Damiane-exclusive items
-    python build_weapon_mod.py <game_dir> --list-weapons  # List only weapon items
-    python build_weapon_mod.py <game_dir> --build         # Build the weapon mod
-    python build_weapon_mod.py <game_dir> --test <name>   # Test a single item
+    python build_weapon_mod.py <game_dir> --list            # List all Damiane-exclusive items
+    python build_weapon_mod.py <game_dir> --list-weapons    # List only weapon items
+    python build_weapon_mod.py <game_dir> --build           # Build the weapon mod (replace)
+    python build_weapon_mod.py <game_dir> --build --additive  # Build additive mod (insert)
+    python build_weapon_mod.py <game_dir> --build --raw-scan  # Include items from parse-error zone
+    python build_weapon_mod.py <game_dir> --test <name>     # Test a single item
 
 Requires: lz4  (pip install lz4)
 """
@@ -49,12 +54,22 @@ DAMIANE_WEAPON_EQUIP_TYPES = {
     0x1EDAD8DB: "OneHandShieldRight",
 }
 
+KLIFF_HASHES = set(DAMIANE_TO_KLIFF.values())
+
 # Known armor keywords (to EXCLUDE from weapon mod)
 ARMOR_KEYWORDS = (
     "PlateArmor", "Plate_Boots", "Pure_White_Plate",
     "Leather_Armor", "Leather_Boots", "Leather_Cloak", "Leather_Gloves",
     "Fabric_Armor", "Fabric_Cloak", "Skirt_Fabric", "Greyfur_Fabric",
     "_Helm", "_Earring", "_Necklace", "_Ring", "_Bracelet",
+)
+
+# For raw scan: substrings that indicate a weapon item name
+WEAPON_NAME_KEYWORDS = (
+    "TwoHand", "OneHand", "Sword", "Bastard",
+    "Hammer", "Axe", "Mace", "Spear", "Dagger",
+    "Rapier", "Musket", "Pistol", "Shotgun",
+    "Shield", "Item_Fist",
 )
 
 # Substrings indicating NPC items
@@ -439,7 +454,9 @@ def main():
         print("Usage: python build_weapon_mod.py <game_dir> [options]")
         print("  --list           List ALL Damiane-exclusive items")
         print("  --list-weapons   List only weapon items")
-        print("  --build          Build the weapon mod JSON")
+        print("  --build          Build the weapon mod JSON (replace mode)")
+        print("  --build --additive  Build additive mod (insert Kliff alongside Damiane)")
+        print("  --raw-scan       Also scan for weapons in parse-error zone")
         print("  --test <name>    Build mod for a single item")
         sys.exit(1)
 
@@ -450,6 +467,8 @@ def main():
     list_all = "--list" in sys.argv
     list_weapons = "--list-weapons" in sys.argv
     build_mode = "--build" in sys.argv
+    additive_mode = "--additive" in sys.argv
+    raw_scan_mode = "--raw-scan" in sys.argv
     test_mode = "--test" in sys.argv
     test_item = None
     if test_mode:
@@ -466,8 +485,12 @@ def main():
         log.write(msg + "\n")
 
     out("=" * 70)
-    out("KLIFF USES DAMIANE WEAPONS — Item Mod Builder")
+    out("KLIFF USES DAMIANE WEAPONS — Item Mod Builder v2")
     out("=" * 70)
+    if additive_mode:
+        out("  Mode: ADDITIVE (insert Kliff hashes alongside Damiane)")
+    if raw_scan_mode:
+        out("  Raw scan: ENABLED (will search parse-error zone for weapons)")
 
     out("\n[1] Parsing PAMT index...")
     entries = parse_pamt(pamt_path, paz_dir=paz_dir)
@@ -531,6 +554,106 @@ def main():
     out(f"    Of those, weapon items: {len(weapon_items)}")
     if errors:
         out(f"    Parse errors: {errors}")
+
+    # ── Raw byte scan for weapon items in parse-error zone ──
+    if raw_scan_mode and errors > 0:
+        found_offsets = set()
+        for item in all_damiane_items:
+            for h in item["tg_entries"]:
+                found_offsets.add(h["abs_offset"])
+
+        out(f"\n[3b] Raw byte scan for weapon items missed by parser ({errors} parse errors)...")
+        DAMIANE_BYTES = {struct.pack('<I', h) for h in DAMIANE_HASHES}
+        raw_found = []
+        pos = 0
+        while pos < len(body) - 4:
+            chunk = body[pos:pos + 4]
+            if chunk in DAMIANE_BYTES and pos not in found_offsets:
+                run_start = pos
+                while run_start >= 4:
+                    prev = body[run_start - 4:run_start]
+                    if prev in DAMIANE_BYTES:
+                        run_start -= 4
+                    else:
+                        break
+                run_end = pos + 4
+                while run_end + 4 <= len(body):
+                    nxt = body[run_end:run_end + 4]
+                    if nxt in DAMIANE_BYTES:
+                        run_end += 4
+                    else:
+                        break
+
+                run_hashes = []
+                for off in range(run_start, run_end, 4):
+                    run_hashes.append({
+                        "hash": struct.unpack_from('<I', body, off)[0],
+                        "abs_offset": off,
+                    })
+
+                count_off = run_start - 4
+                if count_off >= 0:
+                    stored_count = struct.unpack_from('<I', body, count_off)[0]
+                    if stored_count != len(run_hashes):
+                        pos = run_end
+                        continue
+                if run_end < len(body) and body[run_end] not in (0, 1):
+                    pos = run_end
+                    continue
+
+                all_dam = all(h["hash"] in DAMIANE_HASHES for h in run_hashes)
+                if all_dam and len(run_hashes) > 0:
+                    item_name = f"<raw_scan_0x{run_start:X}>"
+                    item_idx = None
+                    for pi in range(len(pabgh_table) - 1):
+                        if pabgh_table[pi][1] <= run_start < pabgh_table[pi + 1][1]:
+                            item_idx = pi
+                            break
+                    if item_idx is not None:
+                        try:
+                            name_len_off = pabgh_table[item_idx][1] + 4
+                            name_len = struct.unpack_from('<I', body, name_len_off)[0]
+                            if 0 < name_len < 200:
+                                item_name = body[name_len_off + 4:name_len_off + 4 + name_len].decode('utf-8', errors='replace')
+                        except Exception:
+                            pass
+
+                    is_weapon_name = any(kw in item_name for kw in WEAPON_NAME_KEYWORDS)
+                    if not is_weapon_name:
+                        pos = run_end
+                        continue
+
+                    already = any(
+                        t["tg_entries"][0]["abs_offset"] == run_start
+                        for t in weapon_items if t["tg_entries"]
+                    )
+                    if not already:
+                        raw_item = {
+                            "idx": -1,
+                            "key": item_name,
+                            "display_name": "",
+                            "equip_type_hash": 0,
+                            "equip_type_name": "<raw_scan>",
+                            "is_weapon": True,
+                            "item_start": run_start,
+                            "tg_entries": run_hashes,
+                        }
+                        raw_found.append(raw_item)
+                        for rh in run_hashes:
+                            found_offsets.add(rh["abs_offset"])
+                        out(f"      RAW FOUND: {len(run_hashes)} hashes at "
+                            f"0x{run_start:08X}-0x{run_end - 4:08X}  {item_name}")
+
+                pos = run_end
+            else:
+                pos += 1
+
+        if raw_found:
+            out(f"    Raw scan found {len(raw_found)} weapon item(s)")
+            weapon_items.extend(raw_found)
+            all_damiane_items.extend(raw_found)
+        else:
+            out(f"    Raw scan found no additional weapon items")
 
     # ── List modes ──
     if list_all:
@@ -646,49 +769,98 @@ def main():
         return
 
     # ── Generate JSON patch ──
-    out(f"\n[6] Generating JSON patch...")
+    mode_label = "additive (insert)" if additive_mode else "replace"
+    out(f"\n[6] Generating JSON patch ({mode_label})...")
     changes = []
-    seen_offsets = {}
-    for target in targets:
-        for h_entry in target["tg_entries"]:
-            old_hash = h_entry["hash"]
-            new_hash = DAMIANE_TO_KLIFF[old_hash]
-            abs_off = h_entry["abs_offset"]
+    seen_items = set()
 
-            if abs_off + 4 > len(body):
+    if additive_mode:
+        for target in targets:
+            if target["key"] in seen_items:
                 continue
-            actual = struct.unpack_from('<I', body, abs_off)[0]
-            if actual != old_hash:
+            seen_items.add(target["key"])
+
+            hashes = sorted(target["tg_entries"], key=lambda e: e["abs_offset"])
+            if not hashes:
                 continue
 
-            if abs_off in seen_offsets:
+            first_off = hashes[0]["abs_offset"]
+            count_off = first_off - 4
+            old_count = struct.unpack_from('<I', body, count_off)[0]
+            kliff_hashes_to_add = []
+            for h_entry in hashes:
+                kliff_h = DAMIANE_TO_KLIFF.get(h_entry["hash"])
+                if kliff_h and kliff_h not in {e["hash"] for e in hashes}:
+                    kliff_hashes_to_add.append(kliff_h)
+            if not kliff_hashes_to_add:
                 continue
-            seen_offsets[abs_off] = target["key"]
 
+            new_count = old_count + len(kliff_hashes_to_add)
             changes.append({
-                "offset": abs_off,
-                "original": hash_hex_le(old_hash),
-                "patched": hash_hex_le(new_hash),
-                "label": f"{target['key']} ({target['equip_type_name']}) tribe 0x{old_hash:08X}->0x{new_hash:08X}",
+                "type": "replace",
+                "offset": f"{count_off:X}",
+                "original": hash_hex_le(old_count),
+                "patched": hash_hex_le(new_count),
+                "label": f"{target['key']} count {old_count}->{new_count}",
             })
 
-    changes.sort(key=lambda c: c["offset"])
+            last_off = hashes[-1]["abs_offset"]
+            insert_off = last_off + 4
+            insert_bytes = b"".join(struct.pack('<I', h) for h in kliff_hashes_to_add)
+            changes.append({
+                "type": "insert",
+                "offset": f"{insert_off:X}",
+                "bytes": insert_bytes.hex(),
+                "label": f"{target['key']} insert {len(kliff_hashes_to_add)} Kliff hashes",
+            })
+    else:
+        seen_offsets = {}
+        for target in targets:
+            for h_entry in target["tg_entries"]:
+                old_hash = h_entry["hash"]
+                new_hash = DAMIANE_TO_KLIFF[old_hash]
+                abs_off = h_entry["abs_offset"]
 
+                if abs_off + 4 > len(body):
+                    continue
+                actual = struct.unpack_from('<I', body, abs_off)[0]
+                if actual != old_hash:
+                    continue
+
+                if abs_off in seen_offsets:
+                    continue
+                seen_offsets[abs_off] = target["key"]
+
+                changes.append({
+                    "type": "replace",
+                    "offset": f"{abs_off:X}",
+                    "original": hash_hex_le(old_hash),
+                    "patched": hash_hex_le(new_hash),
+                    "label": f"{target['key']} ({target['equip_type_name']}) tribe 0x{old_hash:08X}->0x{new_hash:08X}",
+                })
+
+    changes.sort(key=lambda c: int(c["offset"], 16))
+
+    suffix = " (Additive)" if additive_mode else ""
     mod = {
         "modinfo": {
-            "title": "Kliff Uses Damiane Weapons",
-            "version": "1.0",
+            "title": f"Kliff Uses Damiane Weapons{suffix}",
+            "version": "2.0" if additive_mode else "1.0",
             "author": "Benreuveni",
             "description": (
-                "Allows Kliff to equip Damiane-exclusive weapons (rapier, musket, "
-                "pistol, shotgun, right-hand shield). Use alongside the equipslotinfo "
-                "patch that adds these weapon types to Kliff's equip slots."
+                ("Adds Kliff to Damiane-exclusive weapon tribe_gender lists "
+                 "(both characters can equip). "
+                 if additive_mode else
+                 "Allows Kliff to equip Damiane-exclusive weapons. ")
+                + "Use alongside the equipslotinfo patch that adds these weapon "
+                "types to Kliff's equip slots."
             ),
         },
+        "format": 2,
         "patches": [
             {
                 "game_file": "gamedata/binary__/client/bin/iteminfo.pabgb",
-                "source_group": GAME_PAZ_FOLDER,
+                "source_group": f"GameData{GAME_PAZ_FOLDER}",
                 "changes": changes,
             }
         ],
@@ -696,21 +868,19 @@ def main():
 
     out_dir = os.path.join(script_dir, "mod_output")
     os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, "kliff_uses_damiane_weapons.json")
+    fname = "kliff_damiane_weapons_additive.json" if additive_mode else "kliff_uses_damiane_weapons.json"
+    out_path = os.path.join(out_dir, fname)
 
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(mod, f, indent=4)
 
-    out(f"\n    Generated {len(changes)} patches across {len(targets)} items:")
+    out(f"\n    Generated {len(changes)} patch entries across {len(targets)} items:")
     by_type = {}
     for target in targets:
-        n = len([h for h in target["tg_entries"]
-                 if any(c["offset"] == h["abs_offset"] for c in changes)])
-        if n:
-            etype = target["equip_type_name"]
-            by_type.setdefault(etype, []).append(target["key"])
-            dn = f" ({target['display_name']})" if target["display_name"] else ""
-            out(f"      {target['key']:50s} {etype:20s} {n}h{dn}")
+        etype = target["equip_type_name"]
+        by_type.setdefault(etype, []).append(target["key"])
+        dn = f" ({target['display_name']})" if target["display_name"] else ""
+        out(f"      {target['key']:50s} {etype:20s} {len(target['tg_entries'])}h{dn}")
 
     out(f"\n    By weapon type:")
     for etype, items in sorted(by_type.items()):
@@ -718,12 +888,18 @@ def main():
 
     out(f"\n    Mod file: {os.path.abspath(out_path)}")
 
+    has_damiane_types = any(
+        t["equip_type_hash"] in DAMIANE_WEAPON_EQUIP_TYPES for t in targets
+    )
     out(f"\n{'='*70}")
     out("NEXT STEPS")
     out(f"{'='*70}")
-    out("  1. Install kliff_uses_damiane_weapons.json in mod manager (iteminfo patches)")
-    out("  2. Also install the equipslotinfo patch from patch_damiane_weapons.py")
-    out("  3. Both are needed: equipslotinfo allows the type, iteminfo allows the items")
+    out(f"  1. Install {fname} in mod manager (iteminfo patches)")
+    if has_damiane_types:
+        out("  2. Also install the equipslotinfo patch (kliff_damiane_weapons.json)")
+        out("     Both are needed: equipslotinfo allows the type, iteminfo allows the items")
+    else:
+        out("  Note: No equipslotinfo patch needed — all items use equip types Kliff already has.")
     out(f"{'='*70}")
 
     log.close()
